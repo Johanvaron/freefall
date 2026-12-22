@@ -25,6 +25,7 @@ pub mod brain;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod open;
 pub mod uia;
 pub mod winlist;
 
@@ -61,6 +62,9 @@ pub fn disclosure(a: &Args) -> String {
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("open") {
+        return open_now(&args[1..].join(" "));
+    }
     let a = match runner::parse_args(&args) {
         Ok(a) => a,
         Err(e) => {
@@ -146,6 +150,28 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         owner_token,
     };
     runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+}
+
+/// `open NAME`: open an app, a folder or a link by name, as the agent's
+/// `open "NAME"` line does in drive mode. No brain is involved.
+#[cfg(windows)]
+fn open_now(name: &str) -> i32 {
+    match win::launch::open(name) {
+        Ok(via) => {
+            println!("{via}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn open_now(_: &str) -> i32 {
+    eprintln!("opening apps runs on Windows only");
+    2
 }
 
 #[cfg(not(windows))]

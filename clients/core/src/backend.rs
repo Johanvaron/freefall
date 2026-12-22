@@ -51,6 +51,13 @@ pub trait Accessibility {
 }
 
 pub trait Input {
+    /// `open "name"` in drive mode: open or bring forward an app, a plain
+    /// folder or a web link. Returns `observed.via`. The default is a client
+    /// that has no launcher.
+    fn open(&mut self, _name: &str) -> Result<&'static str, String> {
+        Err("bad_command: this client cannot open apps or folders yet".into())
+    }
+
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
     /// Post events. Background mode delivers to `target` only (no pointer

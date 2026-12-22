@@ -297,6 +297,11 @@ impl Input for WinInput {
         self.held.names()
     }
 
+    /// `open "name"`: the session calls this in drive mode only.
+    fn open(&mut self, name: &str) -> Result<&'static str, String> {
+        super::launch::open(name)
+    }
+
     fn release_all(&mut self) -> Result<Vec<String>, String> {
         self.release_with(keys::release_records)
     }

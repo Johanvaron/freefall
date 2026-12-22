@@ -1042,3 +1042,45 @@ fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures(
     assert_eq!(r[0]["error"], "no_target_app");
     assert!(c.refusal_hints().next().is_none());
 }
+
+#[test]
+fn drive_opens_apps_through_the_input_backend_and_other_modes_never_do() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let start = |mode: Mode, launcher: bool| {
+        let (client_end, brain_end) = mem_pair();
+        let (mut backends, _) = fakes::backends(None);
+        backends.input = Box::new(fakes::FakeInput {
+            opened: launcher.then(|| opened.clone()),
+            ..Default::default()
+        });
+        let mut cfg = ClientConfig::new("freefall-windows/0.1");
+        cfg.mode = mode;
+        cfg.drive_consent = mode == Mode::Drive;
+        let mut brain = Brain(brain_end);
+        brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+        let mut c = Client::new(cfg, client_end, backends);
+        c.start(T).unwrap();
+        brain.expect("session.create");
+        (c, brain)
+    };
+    let open = |mode: Mode| json!([{"cmd_id": "c_1", "line": r#"open "Notepad""#, "mode": mode.as_str()}]);
+
+    let (mut c, mut brain) = start(Mode::Drive, true);
+    let r = command(&mut brain, &mut c, open(Mode::Drive));
+    assert_eq!(r[0]["observed"]["via"], json!("open-app"), "{r:?}");
+    assert_eq!(*opened.borrow(), ["Notepad"]);
+
+    // A client without a launcher says so, as before.
+    let (mut c, mut brain) = start(Mode::Drive, false);
+    let r = command(&mut brain, &mut c, open(Mode::Drive));
+    assert!(r[0]["error"].as_str().unwrap().contains("cannot open apps"), "{r:?}");
+
+    // Dry-run plans it and opens nothing.
+    let (mut c, mut brain) = start(Mode::DryRun, true);
+    let r = command(&mut brain, &mut c, open(Mode::DryRun));
+    assert_eq!(r[0]["observed"]["via"], json!("dry-run"));
+    assert_eq!(opened.borrow().len(), 1, "nothing new was opened");
+}

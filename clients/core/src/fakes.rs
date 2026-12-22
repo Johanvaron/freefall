@@ -108,9 +108,22 @@ pub struct FakeInput {
     /// Every release, with what it let go of.
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
+    /// Every name `open` was asked to open. None: this fake has no
+    /// launcher, like a client that cannot open apps.
+    pub opened: Option<Rc<RefCell<Vec<String>>>>,
 }
 
 impl Input for FakeInput {
+    fn open(&mut self, name: &str) -> Result<&'static str, String> {
+        match &self.opened {
+            Some(opened) => {
+                opened.borrow_mut().push(name.to_string());
+                Ok("open-app")
+            }
+            None => Err("bad_command: this client cannot open apps or folders yet".into()),
+        }
+    }
+
     fn name(&self) -> &'static str {
         "fake"
     }

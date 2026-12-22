@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 from contextlib import asynccontextmanager
 from io import BytesIO
 
@@ -229,6 +230,69 @@ def test_brain_exits_when_the_app_closes_its_stdin(monkeypatch):
     assert not fired.wait(0.2)  # the app is still there
     os.close(w)  # the app went away
     assert fired.wait(2)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the hang is in how Windows loads a DLL")
+def test_the_stdin_watch_does_not_freeze_the_brain_on_windows():
+    # With local speech installed, the brain a Windows client started
+    # froze right after the client connected. While the watcher's read was
+    # pending on stdin, loading numpy's DLLs never returned and held the
+    # loader lock, so the next extension module the server imported waited
+    # for ever. Here: the same watcher on a stdin pipe, then the same import.
+    pytest.importorskip("numpy")
+    import subprocess
+    import threading
+
+    child = (
+        "import sys, time\n"
+        "from freefall.cli import exit_with_app\n"
+        "exit_with_app()\n"
+        "time.sleep(0.3)\n"
+        "import numpy\n"
+        "print('loaded', flush=True)\n"
+        "time.sleep(30)\n"
+    )
+    p = subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        line = []
+        reader = threading.Thread(target=lambda: line.append(p.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(30)
+        assert line and line[0].strip() == b"loaded", "numpy never finished loading: the brain would freeze"
+        # And the watcher still does its job: the app goes away, the brain exits.
+        p.stdin.close()
+        assert p.wait(10) is not None
+    finally:
+        p.kill()
+        p.stdout.close()
+
+
+def test_bytes_on_stdin_are_dropped_and_closing_it_exits(monkeypatch):
+    if sys.platform != "win32":
+        pytest.skip("the polling watcher is the Windows path")
+    import os
+    import signal
+    import threading
+
+    fired = threading.Event()
+    monkeypatch.setattr(os, "kill", lambda pid, sig: fired.set() if sig == signal.SIGTERM else None)
+    r, w = os.pipe()
+    exit_with_app(os.fdopen(r, "rb"))
+    os.write(w, b"ignored")
+    assert not fired.wait(0.8), "bytes from the app are not an exit"
+    os.close(w)
+    assert fired.wait(2)
+
+
+def test_a_stdin_that_is_not_a_pipe_is_read_as_before(tmp_path):
+    if sys.platform != "win32":
+        pytest.skip("wait_pipe_closed is the Windows path")
+    from freefall.cli import wait_pipe_closed
+
+    path = tmp_path / "empty"
+    path.write_bytes(b"")
+    with open(path, "rb") as f:
+        assert wait_pipe_closed(f) is False
 
 
 def test_serve_parser_accepts_provider_flags():

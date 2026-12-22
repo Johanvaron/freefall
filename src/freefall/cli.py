@@ -1788,6 +1788,40 @@ def interpreter_line(executable: str | None = None, prefix: str | None = None, b
     return f"brain python: {exe} (Python {platform.python_version()}, {origin})"
 
 
+def wait_pipe_closed(stream, poll_s: float = 0.25) -> bool:
+    """Windows: wait until the other end of the pipe `stream` reads closes,
+    without leaving a read pending on it. False at once when `stream` is not
+    a pipe (the caller then reads it, as on other systems).
+
+    A thread blocked in a read keeps the pipe's handle busy. The first DLL
+    that brings its own C runtime (numpy's OpenBLAS, loaded for local speech
+    to text) then waits for ever in its start-up check of the standard
+    handles, while it holds the Windows loader lock: every later import of an
+    extension module waits too, and the brain stops answering its client.
+    """
+    import time
+
+    import _winapi
+    import msvcrt
+
+    try:
+        fd = stream.fileno()
+        handle = msvcrt.get_osfhandle(fd)
+        _winapi.PeekNamedPipe(handle, 0)
+    except BrokenPipeError:
+        return True
+    except (OSError, ValueError):
+        return False
+    while True:
+        try:
+            waiting = _winapi.PeekNamedPipe(handle, 0)[0]
+            if waiting:
+                os.read(fd, min(waiting, 4096))  # there are bytes: this read does not wait
+        except (OSError, ValueError):
+            return True
+        time.sleep(poll_s)
+
+
 def exit_with_app(stdin=None) -> None:
     """Freefall.app keeps our stdin open; when the app goes away (even a crash
     or force quit) stdin closes and the brain it started exits with it, so a
@@ -1798,11 +1832,12 @@ def exit_with_app(stdin=None) -> None:
     stream = stdin or sys.stdin.buffer
 
     def watch():
-        try:
-            while stream.read(4096):
+        if not (sys.platform == "win32" and wait_pipe_closed(stream)):
+            try:
+                while stream.read(4096):
+                    pass
+            except (OSError, ValueError):
                 pass
-        except (OSError, ValueError):
-            pass
         os.kill(os.getpid(), signal.SIGTERM)
 
     threading.Thread(target=watch, name="exit-with-app", daemon=True).start()
